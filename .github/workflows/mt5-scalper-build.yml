@@ -1,0 +1,77 @@
+name: TITAN SCALPER PRO - MT5 compile
+
+on:
+  push:
+    branches:
+      - feature/mt5-scalper-free-build
+    paths:
+      - 'MT5/Indicators/**'
+      - '.github/workflows/mt5-scalper-build.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  compile-mt5:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Verify source file
+        shell: pwsh
+        run: |
+          $source = Join-Path $env:GITHUB_WORKSPACE 'MT5/Indicators/TITAN_SCALPER_PRO_MT5.mq5'
+          if (-not (Test-Path $source)) {
+            throw "Missing source file: $source"
+          }
+
+      - name: Download and install MetaTrader 5
+        shell: pwsh
+        run: |
+          $installer = Join-Path $env:RUNNER_TEMP 'mt5setup.exe'
+          Invoke-WebRequest -Uri 'https://download.mql5.com/cdn/web/metaquotes.software.corp/mt5/mt5setup.exe' -OutFile $installer
+          Start-Process -FilePath $installer -ArgumentList @('/auto', '/path:C:\MT5') -Wait
+          $editor = 'C:\MT5\metaeditor64.exe'
+          if (-not (Test-Path $editor)) {
+            $found = Get-ChildItem -Path 'C:\MT5' -Filter 'metaeditor64.exe' -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($null -eq $found) { throw 'MetaEditor executable was not found after installation.' }
+            $editor = $found.FullName
+          }
+          "METAEDITOR_PATH=$editor" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Compile indicator
+        shell: pwsh
+        run: |
+          $source = Join-Path $env:GITHUB_WORKSPACE 'MT5/Indicators/TITAN_SCALPER_PRO_MT5.mq5'
+          $build = Join-Path $env:GITHUB_WORKSPACE 'MT5/Build'
+          New-Item -ItemType Directory -Force -Path $build | Out-Null
+          $compiled = [System.IO.Path]::ChangeExtension($source, '.ex5')
+          $log = [System.IO.Path]::ChangeExtension($source, '.log')
+          if (Test-Path $compiled) { Remove-Item $compiled -Force }
+          $process = Start-Process -FilePath $env:METAEDITOR_PATH -ArgumentList @("/compile:`"$source`"", '/log') -Wait -PassThru
+          Start-Sleep -Seconds 2
+          if (Test-Path $log) {
+            Copy-Item $log (Join-Path $build 'compile.log') -Force
+            $logText = Get-Content $log -Raw
+            if ($logText -match '(?i)\b[1-9][0-9]*\s+errors?\b') {
+              throw "MetaEditor reported compilation errors. See MT5/Build/compile.log"
+            }
+          } else {
+            'MetaEditor did not produce a compiler log.' | Set-Content (Join-Path $build 'compile.log')
+          }
+          if (-not (Test-Path $compiled) -or (Get-Item $compiled).Length -eq 0) {
+            throw "Compilation did not produce a valid EX5 file. MetaEditor exit code: $($process.ExitCode)"
+          }
+          Copy-Item $compiled (Join-Path $build 'TITAN_SCALPER_PRO_MT5.ex5') -Force
+          Write-Host 'EX5 output created successfully.'
+
+      - name: Upload compiled indicator and compiler log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: TITAN-SCALPER-PRO-MT5
+          path: MT5/Build/
+          if-no-files-found: warn
+          retention-days: 14
