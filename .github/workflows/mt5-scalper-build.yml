@@ -19,6 +19,20 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
 
+      - name: Restore compressed MQL5 source
+        shell: pwsh
+        run: |
+          $archive = Join-Path $env:GITHUB_WORKSPACE 'MT5/Indicators/TITAN_SCALPER_PRO_MT5.mq5.gz'
+          $source = Join-Path $env:GITHUB_WORKSPACE 'MT5/Indicators/TITAN_SCALPER_PRO_MT5.mq5'
+          $inputStream = [System.IO.File]::OpenRead($archive)
+          try {
+            $gzip = [System.IO.Compression.GzipStream]::new($inputStream, [System.IO.Compression.CompressionMode]::Decompress)
+            try {
+              $outputStream = [System.IO.File]::Create($source)
+              try { $gzip.CopyTo($outputStream) } finally { $outputStream.Dispose() }
+            } finally { $gzip.Dispose() }
+          } finally { $inputStream.Dispose() }
+
       - name: Verify source file
         shell: pwsh
         run: |
